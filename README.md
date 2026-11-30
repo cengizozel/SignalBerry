@@ -1,113 +1,91 @@
 # SignalBerry
 
-A native Signal messenger client for BlackBerry 10 devices, built to be fast and
-light on hardware from 2013.
-
 <p align="center">
   <img src="screenshots/bb-ml.jpg" width="45%" alt="Message list (light mode)"/>
   &nbsp;&nbsp;
   <img src="screenshots/bb-chat.jpg" width="45%" alt="Chat (dark mode)"/>
 </p>
 
-SignalBerry runs inside the BlackBerry 10 Android runtime (Android 4.3 / API 18).
-It speaks to your own [signal-cli](https://github.com/AsamK/signal-cli) instance
-through the [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api)
-Docker image, with a small companion [SignalBerry Bridge](https://github.com/cengizozel/SignalBerryBridge)
-that persists history and serves a catch-up feed. You host both yourself, so your
-messages stay on your hardware and your server.
+SignalBerry is an Android 4.3 app that runs in the BlackBerry 10 Android runtime.
+It connects to your own server: [signal-cli-rest-api](https://github.com/bbernhard/signal-cli-rest-api)
+for Signal, plus the small [SignalBerry Bridge](https://github.com/cengizozel/SignalBerryBridge)
+for message history.
 
-## Why this exists
+## Inspiration
 
-I care about BlackBerry because I care about digital minimalism. I like physical
-keyboards, I like a phone that does not pull me into infinite scrolling, and I
-like that these devices come from a time when designs were not all the same slab.
-There is also real satisfaction in seeing how much life is left in an old device,
-and in being part of the small community that keeps these phones useful.
+I got into digital minimalism as I was trying to get away from certain apps, and
+privacy was a big part of it too. I look back at the time when phones like the
+Nokia 3310 were the norm, and there's something serene about how disconnected they
+were while still being perfect for keeping in touch. I wanted that feeling, just
+with a physical keyboard and Signal. That ruled out Android and iOS. I know Apple
+markets itself on privacy and iOS works great, but an iPhone is still always
+online and can phone home whenever it wants.
 
-The catch is that the modern Signal app does not run on BlackBerry 10, and Signal
-has no third party client story. SignalBerry is my attempt to have a proper Signal
-client on the device I actually want to carry.
+I looked at the other options, but none of them lived up to the ideal I had in my
+head. A [GrapheneOS](https://grapheneos.org) phone is a decent Android setup, but
+it's still a smartphone and social media can be one tap away. Keyboard phones like
+the [Unihertz Titan](https://www.unihertz.com) or the [Zinwa
+Q25](https://zinwa.com), a modded BlackBerry Classic, run Android too. Dumbphones
+like the [Light Phone](https://www.thelightphone.com) get rid of the distractions
+but they can't run Signal. The [Punkt](https://www.punkt.ch) MP02 gets closer, but
+it only has a nine-key keypad, it's a stripped-down Android underneath, and it
+handles Signal through Pigeon, Punkt's own fork that trails behind the official
+app. Then there's BlackBerry 10. It's not Android or iOS, the keyboard is amazing,
+and BlackBerry shut down the BB10 servers in 2022, so there's nothing left for it
+to phone home to. It's the perfect modern dumbphone, it just didn't have Signal.
+[Instant](#how-it-compares-to-instant) exists, but it felt too slow, so I decided
+to be the change I wanted to see in the world.
 
 ## How it compares to Instant
 
-The only other practical way to use Signal on a BlackBerry today is
-[Instant](https://instant.waitberry.com), a Matrix client. It is a genuinely
-impressive piece of work, more than a year of effort, fully featured, and I
-respect it a lot. It reaches Signal through a Matrix to Signal bridge, which means
-your messages travel through a Matrix homeserver and a bridge before they reach
-you, and some of that lives on infrastructure you may not run yourself. It is also
-closed source. In daily use it is heavy: it lags, and opening a conversation can
-take a while.
-
-SignalBerry takes a narrower path. It talks to Signal through signal-cli on a
-server you control, with fewer hops and no Matrix layer in between. It is open
-source, so you can read exactly what it does, and it is built to open a chat
-instantly rather than after a spinner. The trade is that SignalBerry only does
-Signal, where Instant bridges many networks. Different goals, and I am grateful
-Instant exists either way.
+The only other practical way (as I started working on this) to use Signal on a
+BlackBerry is [Instant](https://instant.waitberry.com). It reaches Signal through
+a Matrix to Signal bridge, so your messages pass through a Matrix homeserver and a
+bridge before they reach you, and some of that may run on infrastructure you don't
+control. It's also closed source, and in daily use it lags and can take a while to
+open a conversation. SignalBerry takes a narrower path. It talks to Signal through
+signal-cli on your own server, with fewer hops and no Matrix layer in between.
+It's open source, and it's built to open a chat **instantly** instead of after a
+spinner. The trade-off is that SignalBerry only does Signal, while Instant bridges
+many networks.
 
 ## How it works
 
-There are two things you set up.
+You set up two things.
 
 1. **The server**, from the [bridge repo](https://github.com/cengizozel/SignalBerryBridge).
-   One `docker compose up` starts everything it needs: signal-cli-rest-api (the
-   actual Signal client, registered as a linked device on your account, port 5000)
-   and the SignalBerry Bridge (a small Python service that writes every incoming
-   message into SQLite and serves a monotonic change feed, port 9099).
-2. **SignalBerry** (the Android app). It holds one WebSocket to signal-cli for
-   realtime receive, sends over the REST API, and reports its own sends back to
-   the bridge so both sides agree on history.
+   One `docker compose up` starts two services:
+   - **signal-cli-rest-api**, the actual Signal client, linked to your account as
+     a device
+   - **SignalBerry Bridge**, which saves every message so the app can catch up
+     later
+2. **SignalBerry**, the app on your phone. It receives messages live over a
+   WebSocket and sends them over the REST API.
 
-The bridge is what makes the app feel instant. signal-cli does not store anything,
-so without the bridge a client that was offline would miss whatever happened while
-it was away. The bridge records everything, including reactions to old messages,
-edits, deletes, quotes, and receipt statuses, and tags each change with an
-ever increasing sequence number. On reconnect the app asks for everything after
-the last number it saw, and replays it exactly once. No polling, no full resync,
-no guessing.
+signal-cli doesn't store anything, so a phone that was offline would miss
+whatever happened while it was away. The bridge solves this by storing every
+change, including edits, deletes, reactions, and read receipts, each with a
+sequence number. On reconnect, the app requests every change after the last number
+it received and applies each one once.
 
-A deliberate quirk worth knowing: signal-cli does not echo a linked device's own
-sends back to that device. So the app tells the bridge about each message it
-sends, and the bridge folds those into the same history, which is why your sent
-messages and their delivery and read receipts line up correctly across restarts.
-
-For the deeper design rationale, see [docs/REDESIGN.md](docs/REDESIGN.md).
+More detail in [docs/REDESIGN.md](docs/REDESIGN.md).
 
 ## Features
 
-- Realtime messaging over a single WebSocket, with change feed catch-up that
-  replays anything missed while offline, exactly once.
-- Message status, from pending to sent to delivered to read, with failed sends
-  offering tap to retry.
-- Replies, emoji reactions (add and remove), and edits with history, all synced.
-- Delete for everyone (leaving a "Message deleted" placeholder), local delete,
-  and per conversation wipe.
-- Disappearing messages: expiry timers are honored and messages are scrubbed
-  when their timer runs out.
-- Group chats: messages, media, replies, reactions, edits, delete for everyone,
-  per member sender names, group avatars, and typing a member mention.
-- Media: images with zoom, save, and share; video with thumbnails, tap to
-  download, and an in app player; voice notes with a real waveform, scrubbing,
-  and pitch preserving speed control; uploads stream with constant memory.
-- Voice messages: record, send, and play back inline.
-- Conversation list with snippets, smart timestamps, unread badges, mute per
-  chat, local rename, and a Note to Self thread with its own icon.
-- Search across conversations, and full message history search inside a chat
-  with match navigation.
-- Hardware keyboard friendly: Enter sends by default, and it is a setting you
-  can turn off for newline behaviour.
-- Notifications per sender with counts, restart on boot, offline gap catch up,
-  and mark as read on open.
-- Light and dark mode.
+- Realtime messaging that catches up on anything missed while offline
+- Sent, delivered, and read receipts, with tap to retry on failed sends
+- Replies, reactions, and edits
+- Delete for everyone
+- Disappearing messages
+- Group chats with mentions
+- Photos and videos with an in-app viewer and player
+- Voice notes with a waveform and speed control
+- Search across chats and within a chat
+- Built for the hardware keyboard, with Enter to send
 
 ## Setup
 
-You need the two Docker containers running on a machine your phone can reach.
-The [bridge repo](https://github.com/cengizozel/SignalBerryBridge) ships a
-`docker-compose.yml` that starts both.
-
-**1. Start the server.**
+**1. Start the server** using the [bridge repo](https://github.com/cengizozel/SignalBerryBridge).
 
 ```bash
 git clone https://github.com/cengizozel/SignalBerryBridge
@@ -116,109 +94,59 @@ echo "SIGNAL_NUMBER=+12223334444" > .env
 docker compose up -d --build
 ```
 
-This brings up `signal-api` (signal-cli-rest-api) on port 5000 and `signal-bridge`
-on port 9099.
-
-**2. Link your Signal account.** Open this on the Docker host and scan the QR
-from your phone under Signal, Settings, Linked Devices, the plus button:
+**2. Link your Signal account.** Open this on the server and scan the QR code from
+Signal on your phone, under Settings, Linked Devices.
 
 ```
 http://YOUR_HOST:5000/v1/qrcodelink?device_name=signal-api
 ```
 
-Confirm it linked:
+**3. Connect the app.** Install the APK from
+[Releases](https://github.com/cengizozel/SignalBerry/releases) and fill in the
+connect screen.
 
-```bash
-curl http://YOUR_HOST:5000/v1/accounts
-```
+- Your Signal number, for example `+12223334444`
+- signal-cli URL `YOUR_HOST:5000`
+- Bridge URL `YOUR_HOST:9099`
 
-**3. Connect the app.** Install the APK (grab it from
-[Releases](https://github.com/cengizozel/SignalBerry/releases)), open SignalBerry,
-and fill in the connect screen. What you enter depends on whether your phone is on the same network as the
-server or reaching it over the internet.
+That works on your home network with no token.
 
-On your home network, point the app straight at the services:
+### Using it away from home
 
-- **Your Signal number** in E.164 format, for example `+12223334444`.
-- **signal-cli URL**: `YOUR_HOST:5000`
-- **Bridge URL**: `YOUR_HOST:9099`
-- Leave the bridge token unchecked.
-
-Over the internet, do not expose port 5000 directly. See the next section, then
-enter your public addresses and check the bridge token box. Tap Connect.
-
-### Ports, and using it away from home
-
-There are two ways to reach signal-cli, and the difference is authentication:
-
-- **Port 5000** is signal-cli-rest-api itself, with no authentication. Anything
-  that can reach it can send and read your messages, so use it only on a trusted
-  home network.
-- **Port 5001** is a bundled auth proxy that sits in front of signal-cli and checks
-  a shared token, forwarding only valid requests through to it. This is the one you
-  expose to the internet, never 5000. (5001 is the default; if that port is already
-  taken on your machine, set `API_AUTH_PORT` and use that value instead.)
-
-The bridge on port 9099 is separate and has its own built-in token check, so it
-needs no proxy.
-
-So at home you point the app at `5000` and `9099` with no token. To go remote you
-expose the proxy and the bridge through any transport you like (a Cloudflare Tunnel
-is the practical choice on BlackBerry, since the device cannot run a VPN), then
-point the app at those public addresses with the bridge token checked. The full
-walkthrough, including the token, the proxy, the tunnel, and an optional Cloudflare
-Access layer, is in the bridge repo at [docs/REMOTE_ACCESS.md](https://github.com/cengizozel/SignalBerryBridge/blob/main/docs/REMOTE_ACCESS.md).
+Port 5000 has no authentication, so only use it on a network you trust. To go
+remote, expose the bundled auth proxy (port 5001) and the bridge instead, for
+example through a Cloudflare Tunnel, then enter those public addresses in the app
+and check the bridge token box. The full guide is in
+[docs/REMOTE_ACCESS.md](https://github.com/cengizozel/SignalBerryBridge/blob/main/docs/REMOTE_ACCESS.md).
 
 ## Security and privacy
 
-The whole point of this app is to use Signal without handing your messages to a
-third party, so security gets real attention. See [docs/SECURITY.md](docs/SECURITY.md)
-for the full picture. In short:
+See [docs/SECURITY.md](docs/SECURITY.md) for the full details.
 
-- **You host everything.** Your messages live on your signal-cli server and your
-  bridge. There is no SignalBerry account, no analytics, and no telemetry.
-- **Token authentication for remote use.** When the services are exposed to the
-  internet, every request must carry a shared bearer token. The bridge enforces
-  it in process, and a small bundled proxy enforces the same token in front of
-  signal-cli-rest-api, which has no auth of its own. Without the token, requests
-  are rejected before reaching your server.
-- **Modern TLS on a 2013 device.** The BlackBerry runtime only negotiates TLS 1.0
-  with old ciphers, which modern servers reject. The app bundles
-  [Conscrypt](https://github.com/google/conscrypt) and installs it at startup, so
-  it speaks TLS 1.3 with current certificates, verified on a real Q10.
-- **On device hygiene.** Read receipts are off by default. `adb backup` is
-  disabled so the message database cannot be pulled off the device that way.
-  Logging out wipes the local database, attachments, caches, and keys.
-- **Transport agnostic.** The token protects the services no matter how you expose
-  them, so you are not locked into any one provider. Cloudflare Access is an
-  optional extra edge layer, not a requirement.
+- **You host everything.** There's no SignalBerry account, no analytics, and no
+  telemetry.
+- **Token authentication.** When exposed to the internet, every request needs a
+  shared token. The bridge and a bundled proxy in front of signal-cli-rest-api
+  both verify it.
+- **Modern TLS.** The BlackBerry runtime only supports TLS 1.0, so the app bundles
+  [Conscrypt](https://github.com/google/conscrypt) to support TLS 1.3.
+- **On-device hygiene.** Read receipts are off by default, `adb backup` is
+  disabled, and logging out wipes all local data.
 
-A fair limitation to state plainly: the token is a shared secret embedded in the
-app, so this is single user security, not per device identity. That is the right
-fit for a phone you own. The data path on the device and to your own server is
-yours end to end.
+The token is shared, so this is single-user security, not per-device identity.
+That's the right fit for a phone you own.
 
 ## Challenges worth documenting
 
-Targeting a 2013 device through a sandboxed Android runtime produced a few
-problems that shaped the code.
-
-- **The font draws very little.** The BlackBerry 10 font renders Unicode 6.0 era
-  emoji but not newer ones, and many plain symbols come out as blank boxes. UI
-  glyphs are therefore either picked from the set the device actually has (checked
-  against the device font) or drawn in code on a canvas, like the play and pause
-  controls and the Note to Self notepad icon.
-- **Old TLS.** Covered above. The fix was bundling Conscrypt rather than fighting
-  the platform stack.
-- **No VPN on the device.** The BlackBerry 10 Android runtime does not grant the
-  VPN capability, so Tailscale, WireGuard, and similar cannot run on the phone.
-  This is why an outbound tunnel from the server is the practical remote path.
-- **No MediaPlayer speed control before API 23.** Voice note playback with a
-  waveform and adjustable speed is a custom player built on MediaCodec and
-  AudioTrack, with a WSOLA time stretcher so faster playback keeps the original
-  pitch instead of sounding sped up.
-- **Media formats.** The Q10 decoder is limited, so video and some image and
-  audio formats may not play on device, with graceful fallbacks where possible.
+- **Limited font.** The BlackBerry 10 font is missing newer emoji and many
+  symbols, so UI icons either come from glyphs the device actually has or are
+  drawn in code.
+- **No VPN.** The runtime can't run Tailscale or WireGuard, so remote access goes
+  through an outbound tunnel from the server.
+- **No playback speed control before Android 6.** Voice notes use a custom player
+  that speeds up without changing pitch.
+- **Limited media decoding.** Some video, image, and audio formats won't play on
+  the Q10, and the app shows a fallback where possible.
 
 ## Building
 
@@ -231,17 +159,13 @@ wrapper and the Android SDK.
 ./gradlew :app:testDebugUnitTest  # runs the JVM unit tests
 ```
 
-The pure logic that has historically caused subtle bugs has unit tests, covering
-peer key resolution, the timestamp ladder, and the voice note time stretcher.
-
 ## Limitations
 
-- "Delete for me" on your phone cannot propagate here. signal-cli (up to 0.14.5)
-  does not expose the deleteForMe sync message at all, so there is nothing for the
-  app to act on. "Delete for everyone" works in every direction, including groups.
+- "Delete for me" doesn't sync, since signal-cli doesn't support it. "Delete for
+  everyone" works.
 - Voice and video calls are not supported.
 - Stickers are not rendered.
-- The bridge keeps its own copy of expired disappearing messages server side. The
+- The bridge stores its own copy of expired disappearing messages server side. The
   app honors expiry on device; bridge side expiry is a planned follow up.
 
 ## Credits
